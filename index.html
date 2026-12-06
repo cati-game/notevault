@@ -1,0 +1,305 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>notevault</title>
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#080808;color:#eee;
+ font-family:Arial,sans-serif;min-height:100vh;
+ display:flex;flex-direction:column;align-items:center;
+ padding:35px 20px;
+}
+#page{
+ width:100%;max-width:650px;flex:1;
+ display:flex;flex-direction:column;
+ transition:opacity .2s,transform .25s;
+}
+#page.exit-left{opacity:0;transform:translateX(-65px)}
+#page.exit-right{opacity:0;transform:translateX(65px)}
+#page.enter-left{animation:enterLeft .3s ease}
+#page.enter-right{animation:enterRight .3s ease}
+@keyframes enterLeft{
+ from{opacity:0;transform:translateX(65px)}
+ to{opacity:1;transform:translateX(0)}
+}
+@keyframes enterRight{
+ from{opacity:0;transform:translateX(-65px)}
+ to{opacity:1;transform:translateX(0)}
+}
+#title{
+ width:100%;background:none;border:0;outline:0;
+ color:white;font-size:30px;font-weight:600;
+ padding:10px 0;
+}
+#title::placeholder{color:#444}
+#created-date{
+ color:#555;font-size:10px;letter-spacing:2px;
+ margin:5px 0 25px;
+}
+#content{
+ flex:1;min-height:300px;resize:none;
+ background:none;border:0;outline:0;
+ color:#ccc;font:15px/1.8 Arial,sans-serif;
+}
+#content::placeholder{color:#444}
+#locked,#waiting{
+ display:none;color:#666;font-size:11px;
+ letter-spacing:3px;margin-top:25px;
+}
+#waiting{letter-spacing:1px}
+footer{
+ width:100%;max-width:650px;padding:20px 0;
+ display:flex;flex-wrap:wrap;align-items:center;
+ justify-content:space-between;gap:12px;
+}
+button{
+ background:linear-gradient(145deg,#242424,#151515);
+ border:1px solid #303030;color:#aaa;
+ border-radius:30px;padding:11px 18px;
+ font-size:10px;letter-spacing:1.5px;
+ cursor:pointer;
+}
+button:hover{background:#303030;color:white}
+button:active{transform:scale(.96)}
+#position{color:#555;font-size:11px;letter-spacing:2px}
+#actions{display:flex;gap:8px;flex-wrap:wrap}
+#toast{
+ position:fixed;bottom:25px;left:50%;
+ transform:translateX(-50%);
+ background:#222;color:#ddd;padding:12px 20px;
+ border-radius:30px;font-size:10px;
+ letter-spacing:1px;opacity:0;pointer-events:none;
+ transition:opacity .2s;
+}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<section id="page">
+ <input id="title" placeholder="Untitled" maxlength="100">
+ <div id="created-date"></div>
+ <textarea id="content" placeholder="Start writing..."></textarea>
+ <div id="locked">LOCKED</div>
+ <div id="waiting"></div>
+</section>
+
+<footer>
+ <div>
+  <button onclick="navigate(-1)">←</button>
+  <button onclick="navigate(1)">→</button>
+ </div>
+ <span id="position">01 / 01</span>
+ <div id="actions">
+  <button id="lockButton" onclick="lockNote()">LOCK</button>
+  <button id="unlockButton" onclick="startUnlock()">UNLOCK</button>
+  <button id="editButton" onclick="editNote()">EDIT</button>
+  <button id="saveButton" onclick="saveEdit()">SAVE</button>
+  <button id="deleteButton" onclick="deleteNote()">DELETE</button>
+  <button onclick="createNote()">+ NEW</button>
+ </div>
+</footer>
+
+<div id="toast"></div>
+
+<script>
+const KEY="notevault_notes";
+const DURATION=20*60*1000;
+
+let notes=JSON.parse(localStorage.getItem(KEY)||"[]");
+let index=0;
+let editing=false;
+let touchStartX=0;
+let countdownInterval;
+
+const page=document.getElementById("page");
+const title=document.getElementById("title");
+const content=document.getElementById("content");
+const locked=document.getElementById("locked");
+const waiting=document.getElementById("waiting");
+
+function newNote(){
+ return {title:"",content:"",locked:false,unlockAt:0,created:Date.now()};
+}
+
+if(!notes.length)notes=[newNote()];
+
+function save(){
+ localStorage.setItem(KEY,JSON.stringify(notes));
+}
+
+function current(){return notes[index]}
+
+function toast(message){
+ const el=document.getElementById("toast");
+ el.textContent=message;
+ el.classList.add("show");
+ setTimeout(()=>el.classList.remove("show"),1500);
+}
+
+function hideActions(){
+ ["lockButton","unlockButton","editButton","saveButton","deleteButton"]
+ .forEach(id=>document.getElementById(id).style.display="none");
+}
+
+function render(){
+ clearInterval(countdownInterval);
+ editing=false;
+ const note=current();
+
+ title.value=note.title||"";
+ title.readOnly=!!note.locked;
+ content.value=note.content||"";
+ content.readOnly=true;
+ content.style.display="block";
+
+ document.getElementById("created-date").textContent=
+ new Date(note.created||Date.now()).toLocaleDateString("en-GB",{
+  day:"2-digit",month:"long",year:"numeric"
+ }).toUpperCase();
+
+ locked.style.display="none";
+ waiting.style.display="none";
+ hideActions();
+
+ if(note.unlockAt&&Date.now()<note.unlockAt){
+  title.readOnly=true;
+  content.style.display="none";
+  waiting.style.display="block";
+  document.getElementById("unlockButton").style.display="none";
+  updateCountdown();
+  countdownInterval=setInterval(updateCountdown,1000);
+ }else if(note.locked){
+  content.style.display="none";
+  locked.style.display="block";
+  document.getElementById("unlockButton").style.display="block";
+ }else{
+  note.locked=false;
+  note.unlockAt=0;
+  title.readOnly=false;
+  content.readOnly=false;
+  document.getElementById("editButton").style.display="block";
+  document.getElementById("deleteButton").style.display="block";
+  document.getElementById("lockButton").style.display="block";
+ }
+
+ document.getElementById("position").textContent=
+ String(index+1).padStart(2,"0")+" / "+String(notes.length).padStart(2,"0");
+
+ save();
+}
+
+function updateCountdown(){
+ const remaining=current().unlockAt-Date.now();
+
+ if(remaining<=0){
+  current().locked=false;
+  current().unlockAt=0;
+  save();
+  render();
+  toast("FILE UNLOCKED");
+  return;
+ }
+
+ const minutes=Math.floor(remaining/60000);
+ const seconds=Math.floor((remaining%60000)/1000);
+ waiting.textContent="UNLOCKING IN  "+String(minutes).padStart(2,"0")+":"+String(seconds).padStart(2,"0");
+}
+
+function lockNote(){
+ const note=current();
+ note.title=title.value;
+ note.content=content.value;
+ note.locked=true;
+ note.unlockAt=0;
+ save();
+ render();
+ toast("FILE LOCKED");
+}
+
+function startUnlock(){
+ current().unlockAt=Date.now()+DURATION;
+ save();
+ render();
+ toast("20 MINUTE TIMER STARTED");
+}
+
+function editNote(){
+ editing=true;
+ title.readOnly=false;
+ content.readOnly=false;
+ document.getElementById("editButton").style.display="none";
+ document.getElementById("lockButton").style.display="none";
+ document.getElementById("saveButton").style.display="block";
+ content.focus();
+}
+
+function saveEdit(){
+ current().title=title.value;
+ current().content=content.value;
+ save();
+ render();
+ toast("SAVED");
+}
+
+function deleteNote(){
+ if(!confirm("Delete this note permanently?"))return;
+ notes.splice(index,1);
+ if(!notes.length)notes=[newNote()];
+ index=Math.min(index,notes.length-1);
+ save();
+ render();
+ toast("DELETED");
+}
+
+function createNote(){
+ notes.push(newNote());
+ index=notes.length-1;
+ save();
+ render();
+ title.focus();
+}
+
+function navigate(direction){
+ if(notes.length<=1)return;
+
+ const next=index+direction;
+ if(next<0||next>=notes.length)return;
+
+ page.classList.remove("enter-left","enter-right");
+ page.classList.add(direction>0?"exit-left":"exit-right");
+
+ setTimeout(()=>{
+  index=next;
+  render();
+  page.classList.remove("exit-left","exit-right");
+  page.classList.add(direction>0?"enter-left":"enter-right");
+ },200);
+}
+
+page.addEventListener("touchstart",e=>{
+ touchStartX=e.changedTouches[0].screenX;
+},{passive:true});
+
+page.addEventListener("touchend",e=>{
+ const distance=e.changedTouches[0].screenX-touchStartX;
+ if(Math.abs(distance)>65){
+  navigate(distance<0?1:-1);
+ }
+},{passive:true});
+
+document.addEventListener("keydown",e=>{
+ if(e.target===title||e.target===content)return;
+ if(e.key==="ArrowLeft")navigate(-1);
+ if(e.key==="ArrowRight")navigate(1);
+});
+
+render();
+</script>
+</body>
+</html>
